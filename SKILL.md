@@ -418,8 +418,8 @@ node <skill>/scripts/chatgpt.mjs image run --text "画一张…"  # 单张：sta
 ## 9｜本机环境适配（2026-09-22 实测，非上游内容）
 
 > ⚠️ 本节是在受限沙箱环境（GUI 子进程会被回收）里实测得到的适配经验。
-> **回流状态**：已提 PR → https://github.com/Zeno-Zhu/chatgpt-web-skill/pull/1 （分支 `feat/sandbox-hardening`）。
-> 合并前本节只存在于本地；重新跑 `install.mjs` 会覆盖本文件，届时按 9.5 重新追加或等合并后重装。
+> **回流状态**：已回流 `main` —— PR #1（`feat/sandbox-hardening`）因分支落后被关闭，
+> 内容改由直接提交合入，逐条对照见 §9.5。本节与上游同步，重装 `install.mjs` 不会丢。
 
 ### 9.1｜GUI 子进程会被沙箱回收 → 必须给它一个"活着的外壳"
 
