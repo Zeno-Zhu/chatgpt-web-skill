@@ -697,6 +697,7 @@ V2 里这类操作**根本不存在**；唯一的终止路径是"只关我们自
 
 ### 10.4｜一轮不够：多轮深挖才是常态
 
+- **★ 轮次口径**：一轮 = **用户的一次逻辑请求 + 一次完整回答**；同一请求被拆成多条消息、或一条消息里问 Q1–Q9，都只算 **1 轮**。发送失败/流中断后重发**仍是同一轮**，不 +1。详见 [`THINKING.md`](THINKING.md)「轮次口径」。
 - **一轮对话 ≠ 完成任务。** 单轮答案往往不全面，而且 AI 给的信息**不一定正确**。
 - 默认按多轮推进（见 THINKING.md 的 R1–R4），每轮至少要有一次 **Decision Delta**
   （结论变了 / 边界清楚了 / 排除掉一个选项），否则按停止状态如实收口。
@@ -708,7 +709,36 @@ V2 里这类操作**根本不存在**；唯一的终止路径是"只关我们自
 - 但**轮次不是深度**：为了"显得深入"而追问是反模式。没有增量就停，并如实说明。
 
 
-## 11｜渠道清单（DeepSeek / 千问 / 混元，各用各的实例，互不干扰）
+### 10.5｜流式回答错误 / CDP 网络波动（两条固定恢复路径）
+
+#### A. 页面还在，但回答显示「信息流回答错误」/ 流式中断
+
+**这仍然是同一轮，不要改问题、不要发下一轮。**
+
+1. `goto <当前会话 URL>` —— 等同刷新页面；
+2. `status --json` 确认 composer 就绪、仍在同一会话；
+3. 重新 `send --text-file <本轮 prompt>`；轮次 **不 +1**；
+4. `wait` / `read`。若仍报同样的错，**重复一次 A1–A3**；两次都失败再上报用户。
+
+> 重发可能让会话里出现重复的本轮提问，这是可接受的代价；**比把“重发”记成新一轮更安全**。
+
+#### B. `CONNECT_FAILED` / CDP websocket 超时
+
+0. 先 `tabs` / `windows` 看同一会话开了几个标签；**同一会话只留一个**。连续 `goto` 同一 URL 可能新开标签，三个重复标签就会让 `connectOverCDP` 握手超时；
+1. `curl --noproxy "*" http://127.0.0.1:9444/json/list` 看页面是否还在；
+2. **关闭所有页面/重复标签**（只留一个会话页；空白页也关）：
+   `curl --noproxy "*" http://127.0.0.1:9444/json/close/<id>`
+   —— 实测同一会话被两个标签打开时，`connectOverCDP` 会握手超时；
+3. `browser-control.mjs ensure` → `chatgpt.mjs status --json` 复查；
+4. 仍失败 → **15 分钟是退避参考，不是强制等待**；紧急任务可立即切换备用渠道/上报，不连续重启；
+5. 退避后仍失败 → 上报用户。
+
+⛔ 不要连续重启/杀进程/换 profile；⛔ 不要把 `stop` 放进自动恢复路径。
+判据与状态码见 [`references/browser-lifecycle.md`](references/browser-lifecycle.md) §2。
+
+---
+
+## 11｜渠道清单（DeepSeek / 千问 / 混元 / 豆包，各用各的实例，互不干扰）
 
 **同一个 skill 下的并列渠道**，不是新的 skill。绑定读 `~/.chatgpt-web/config.json` 的
 `targets.<渠道名>`（v2 多 target），与 ChatGPT 各用各的浏览器 / profile / 端口。
@@ -718,6 +748,7 @@ V2 里这类操作**根本不存在**；唯一的终止路径是"只关我们自
 | DeepSeek | `scripts/deepseek.mjs` | 9445 | `C:\EdgeProfiles\DeepSeek` | ✅ 已打通 |
 | 千问 | `scripts/qianwen.mjs` | 9447 | `C:\EdgeProfiles\Qianwen` | ✅ 已打通 |
 | 混元 | `scripts/hunyuan.mjs` | 9446 | `C:\EdgeProfiles\Hunyuan` | ✅ 已打通（默认 High） |
+| 豆包 | `scripts/doubao.mjs` | 9448 | `C:\EdgeProfiles\Doubao` | ✅ 已打通（访客可用；需关开屏弹窗） |
 
 > 新增渠道的**正确姿势**：写一份 spec（薄壳），不要复制整份脚本。
 > 通用逻辑都在 `scripts/channel-kit.mjs`，见 §12.5 与
@@ -791,6 +822,34 @@ node <skill>/scripts/hunyuan.mjs ask --text "..." [--md "C:/out/reply.md"]
   （实测 t=2s ~ t=38s `len=0`，t=40s 正文一次性出现）。
   所以"气泡出现了"绝不能当答完的判据；耗时波动 15s~175s，`--timeout` 给足。
 - 完整契约 / 坑位 / 重探顺序 → [`references/HUNYUAN.md`](references/HUNYUAN.md)。
+
+### 11.6｜豆包渠道（`scripts/doubao.mjs`，2026-10-26 打通）
+
+```bash
+node <skill>/scripts/doubao.mjs doctor              # binding.source 必须是 config:targets.doubao
+node <skill>/scripts/doubao.mjs status              # 登录态 + workspace
+node <skill>/scripts/doubao.mjs new                 # 新对话（顺带关掉开屏推广框）
+node <skill>/scripts/doubao.mjs ask --text "..." [--md "C:/out/reply.md"] [--no-new]
+node <skill>/scripts/doubao.mjs read [--md ...]     # 取最后一条回复
+```
+
+- 实例：端口 **9448**，`C:\EdgeProfiles\Doubao`（Edge）；启动器 `C:\EdgeProfiles\start-edge-doubao.cmd`。
+- **访客态即可用**（`requireLogin: false`），不需要登录；登录只做报告。
+- 实测基线：`ask` 单轮 **7.1s / 94 字**、`--no-new` 续聊 **6.1s**（上下文确实带上）、`read` 取回正确。
+- 五条站方特性**必须知道**：
+  **开屏有「下载豆包电脑版」推广弹窗**（遮罩拦截指针事件，不关掉点什么都 30s 超时，
+  Escape 无效，关闭键是 `[role="dialog"] button[aria-label="关闭"]` —— spec 里已配 `dismiss`）、
+  **输入框是 contenteditable（tiptap）**（用 `insertText`，`fill()` 无效）、
+  **回车即提交**（发送键只在有输入时渲染，所以不配 `sendButton`）、
+  **正文要两级取**（`receive_message` → `message_text_content`，一级会混进 action bar 与时间戳）、
+  **新对话用 `create_conversation_button`**（侧栏文案带 `Ctrl Shift K`，文字精确匹配命不中）。
+- ★ **生成期没有停止键**：0.7s~9.8s 反复采样无任何 stop 控件，`busy.sel` 留空；
+  且**首字前有约 8 秒静默期**（典型 §12.12），完成判定只能靠"正文非空 + 稳定"。
+- ⚠️ **别用飞书账号登录**：会落进 **「豆包工作」** 工作区（`workspace-switch-chip` 是 `aria-disabled`，切不回去），
+  输入框只剩「工作任务 本地电脑 / 云电脑」两档（**没有「对话」**），额度耗尽后每条 AI 消息变成
+  「算力紧张，办公能力得晚点才能用了」而**信封仍 `ok:true`**。这不是渠道故障，改选择器没用。
+  该实例目录备份在 `C:\EdgeProfiles\Doubao.feishu-backup-20261026`。
+- 完整契约 / 坑位 / 重探顺序 → [`references/DOUBAO.md`](references/DOUBAO.md)。
 
 
 ## 12｜网页渠道通用坑（域级，任何网页渠道都适用）
@@ -938,8 +997,37 @@ t=40s  正文一次性出现         ← 真正的完成信号
 
 ✅ 引擎现在的做法：点触发器**之前**先按一次 `Escape` 归零（顺带也能关掉落地弹窗）。
 
-## 13｜项目空间（Projects）：已有资料不用重传（2026-10-22 打通）
+### 12.14｜「新对话」不要只认文字（2026-10-26 起引擎支持 `newChat.sel`）
 
+侧栏那行往往是**按钮 + 快捷键角标**，`innerText` 是「新对话 Ctrl Shift K」这种拼接串：
+`getByText('新对话', {exact:true})` 命不中，旧实现于是点了空气还报 `ok:false`（豆包实测）。
+
+- 现在 `spec.newChat.sel` **优先**于文字：点完照样回读校验（URL 变 或 消息数减少才算成功），
+  失败才回退到文字匹配。判据仍是 §12.2 那一条：**点完必须回读**。
+- 为什么算"对所有渠道都成立"的改进：每个渠道都有"新对话"这个动作，而稳定选择器永远比文案可靠
+  （文案带快捷键、带空格、带多语言）。
+- 附带好处：`via` 字段会写明走的是 `sel:...` 还是某个文案，出问题时一眼看出是哪条路生效。
+
+### 12.15｜开屏推广弹窗会「吃掉」所有点击（2026-10-26 起引擎支持 `spec.dismiss`）
+
+这类站点开屏常弹「下载客户端 / 升级 / 领券」框，而 Radix 一类对话框的遮罩
+（`div[class*="dialogMask"]`）**拦截指针事件**：
+
+```
+locator.click: Timeout 30000ms exceeded
+  - <div class="dialogMask-..."> from <div role="dialog" ...> subtree intercepts pointer events
+```
+
+报错写的是"被拦截"，但**现象很像选择器写错了**——于是很容易去反复改选择器，改到天亮也没用。
+豆包实测：Escape 关不掉，真正的关闭键是 `[role="dialog"] button[aria-label="关闭"]`（连 data-testid 都没有）。
+
+- 引擎现在的做法：spec 声明 `dismiss: ['selector', ...]`，`new / send / ask / modes` 执行前
+  点掉所有**可见**的匹配项，信封回 `dismissed: [...]` 供对账。
+- ⛔ **不要**改成"看到 dialog 就点掉"的通配：登录框、确认框同样是 dialog，
+  误关会让流程以"未登录"或"操作未确认"的形式失败，而且更难查。
+- 判据：只在 spec 里写**明确的关闭控件**，一个渠道一份。
+
+## 13｜项目空间（Projects）：已有资料不用重传（2026-10-22 打通）
 普通 `new` 是"干净的陌生人"；**项目空间**是"已经知道你家底的同事" ——
 项目里挂着 sources（来源文件），**项目内所有会话共享**，所以：
 

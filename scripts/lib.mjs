@@ -349,12 +349,33 @@ const STOP_SEL_JS = [
 
 const PROBE = (baselineAssistant) => {
   // 只统计"助手正文"，不统计轮次容器（后者含用户消息，会误触发）
-  const bodies = [...document.querySelectorAll('div[class*="MarkdownRoot-"]')];
+  // ⚠️ 2026-12-04 实测：新版 UI 已无 MarkdownRoot- 类、无 data-message-author-role 属性。
+  //    助手正文容器只剩工具类（如 "my-4 first:mt-0 last:mb-0"），用户块为 text-size-chat whitespace-pre-wrap。
+  //    旧选择器命中 0 个 ⇒ assistantCount 永不增长 ⇒ latch 失败 ⇒ 明明答完仍报 no_response_started。
+  const userSel = 'div.text-size-chat.whitespace-pre-wrap';
   const legacy = [...document.querySelectorAll("[data-message-author-role='assistant']")];
+  let bodies = [...document.querySelectorAll('div[class*="MarkdownRoot-"]')];
+  if (!bodies.length) {
+    bodies = [...document.querySelectorAll('div[class*="first:mt-0"]')]
+      .filter((e) => !e.querySelector(userSel) && (e.innerText || '').trim().length > 0);
+  }
+  if (!bodies.length) {
+    // 最后兜底：取 main 下最长的、且不含用户块的那一块正文
+    const cands = [...document.querySelectorAll('main div')]
+      .filter((e) => !e.querySelector(userSel) && (e.innerText || '').trim().length > 80);
+    cands.sort((a, b) => (b.innerText || '').length - (a.innerText || '').length);
+    if (cands.length) bodies = [cands[0]];
+  }
   const assts = bodies.length ? bodies : legacy;
-  const stop = document.querySelector("button[data-testid='stop-button']")
+  const stopEl = document.querySelector("button[data-testid='stop-button']")
     || document.querySelector("button[aria-label='Stop']")
     || document.querySelector("button[aria-label='停止']");
+  // ⚠️ 2026-10-31 实测（Pro 实例 / Chrome 156 / GPT-6 Astra）：
+  //    新版 UI 在**回答已完成后仍把「停止」按钮留在 DOM 里**，但它是 0×0、offsetParent=null 的隐藏残留。
+  //    只看"存在性"会让 s.stop 永远为真 → stopQuiet 永不成立 → wait 死等到超时
+  //    （页面明明已经显示"回答已完成"、正文也齐了，ask 却挂 7 分钟）。
+  //    ⇒ stop 必须过滤不可见元素；真实生成中的停止键一定是有尺寸的。
+  const stop = stopEl && stopEl.getClientRects().length > 0 ? stopEl : null;
   const base = baselineAssistant || 0;
   const isNew = assts.length > base;
   const target = isNew ? assts[assts.length - 1] : null;

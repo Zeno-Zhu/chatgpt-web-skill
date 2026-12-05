@@ -216,7 +216,18 @@ $rows = @($items | ForEach-Object {
         ? [result.entries]
         : [];
 
-    const missing = raw.filter(
+    // 已退出但仍被系统句柄占着的进程（HasExited=true）在 CIM 里会留下
+    // commandLine / executablePath 双空的僵尸条目。它无法是任何浏览器候选，
+    // 却会让整次扫描失败 → 后续 ensure/status 全部被挡住（实测 2026-11-06）。
+    // 处置：双空条目直接丢弃并计数；只要有一条"有身份但缺字段"仍按原样硬失败。
+    const unidentifiable = raw.filter(
+      r => !r.commandLine && !r.executablePath
+    );
+    const identifiable = raw.filter(
+      r => r.commandLine || r.executablePath
+    );
+
+    const missing = identifiable.filter(
       r => !r.commandLine || !r.startId
     );
 
@@ -235,7 +246,9 @@ $rows = @($items | ForEach-Object {
     return {
       supported: true,
       provider: result.provider,
-      entries: raw
+      // 便于诊断：被跳过的僵尸条目数量（不泄露路径/命令行）
+      skippedUnidentifiable: unidentifiable.length,
+      entries: identifiable
         .map(r => parseCmdline(r.commandLine, r))
         .filter(e => isBrowser(e.commandLine))
     };

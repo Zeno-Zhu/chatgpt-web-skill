@@ -30,8 +30,11 @@ export const SELECTORS = {
   ].join(', '),
   voice: "button[aria-label='启动语音功能'], button[aria-label='Start voice mode']",
   turn: "[data-turn-key], [data-testid^='conversation-turn-']",
-  user: "div.whitespace-pre-wrap, [data-message-author-role='user']",
-  assistant: 'div[class*="MarkdownRoot-"], [data-message-author-role="assistant"]',
+  user: "div.text-size-chat.whitespace-pre-wrap, div.whitespace-pre-wrap, [data-message-author-role='user']",
+  // 2026-12-03 实测：消息块已无 data-message-author-role / data-testid，仅剩 class。
+  // 用户块 class 形如 text-size-chat whitespace-pre-wrap；助手块的容器 class 尚未取到实证，
+  // 先保留旧选择器并追加 Markdown/prose 兜底，待一次成功回复后回填校准。
+  assistant: 'div[data-message-author-role="assistant"], div[class*="MarkdownRoot-"], div[class*="markdown"], div[class*="prose"]',
   copyBtn: "button[data-testid='copy-turn-action-button'], button[aria-label='Copy']",
   login: "button[data-testid='login-button'], a[href*='auth/login'], a[href*='/auth/login']",
   newChat: "a[data-testid='create-new-chat-button'], a[aria-label='New chat'], a[aria-label='新聊天']",
@@ -146,10 +149,19 @@ const JS = {
     };
   },
   lastAssistant: () => {
-    // 新版优先：助手正文 MarkdownRoot；轮次 [data-turn-key]
+    // 2026-12-02 实测（ChatGPT 网页新版）：
+    //   1. div[class*="MarkdownRoot-"] 命中 0，[data-message-author-role] 也命中 0；
+    //   2. 正文容器只剩一个带 CSS 变量的 class（如 [--entity-prose-inset:0px]），
+    //      用 [class*="prose"] 会误命中这个变量名，不能用它定位；
+    //   3. [data-turn-key] 元素是**虚拟化外壳**，最后一个里面装着整段对话（含"你说："）。
+    // 因此定位改为「最后一个 turn 外壳」，再用 "ChatGPT 说：" 之后的部分切出回答。
     const mdBodies = [...document.querySelectorAll('div[class*="MarkdownRoot-"]')];
     const legacyBodies = [...document.querySelectorAll("[data-message-author-role='assistant']")];
-    const asst = mdBodies.length ? mdBodies[mdBodies.length - 1] : legacyBodies[legacyBodies.length - 1];
+    const turnEls = [...document.querySelectorAll("[data-turn-key]")];
+    const asst = mdBodies.length ? mdBodies[mdBodies.length - 1]
+      : legacyBodies.length ? legacyBodies[legacyBodies.length - 1]
+      : turnEls.length ? turnEls[turnEls.length - 1]
+      : null;
     if (!asst) return null;
     const turns = document.querySelectorAll("[data-turn-key], [data-testid^='conversation-turn-']");
     const imgs = [...asst.querySelectorAll('img')]
@@ -160,10 +172,16 @@ const JS = {
       const lang = code?.className?.match(/language-([\w+-]+)/)?.[1] || '';
       return { lang, text: (code || p).innerText };
     });
+    let text = asst.innerText || '';
+    // 外壳包含提问原文时，只留最后一个 AI 标签之后的内容
+    for (const marker of ['ChatGPT 说：', 'ChatGPT said:', 'ChatGPT 說：']) {
+      const at = text.lastIndexOf(marker);
+      if (at >= 0) { text = text.slice(at + marker.length).trim(); break; }
+    }
     return {
-      text: asst.innerText || '', imgs, codes,
+      text, imgs, codes,
       turnIndex: turns.length,
-      assistantIndex: (mdBodies.length || legacyBodies.length),
+      assistantIndex: (mdBodies.length || legacyBodies.length || turnEls.length),
     };
   },
 };

@@ -122,7 +122,7 @@ function makeCdp(binding) {
 //         于是浏览器跨调用存活。本函数默认走 (b) 的配合模式：只负责拉起，
 //         让调用方（或 run-*.sh）用长驻命令把它包住。
 //   已不再依赖 explorer.exe：实测该通道在当前沙箱里静默失效（返回 0 但不执行）。
-async function launch(binding, spec, { timeoutMs = 40000 } = {}) {
+async function launch(binding, spec, { timeoutMs = 40000, waitCdp = null } = {}) {
   if (!fs.existsSync(binding.browserPath)) return { ok: false, reason: 'browser-missing', path: binding.browserPath };
   const cmdPath = binding.launcher || path.join(STATE_DIR, `start-${spec.target}.cmd`);
   if (fs.existsSync(cmdPath)) {
@@ -138,7 +138,8 @@ async function launch(binding, spec, { timeoutMs = 40000 } = {}) {
   if (spec.url) args.push(spec.url);
   const child = spawn(binding.browserPath, args, { detached: true, stdio: 'ignore' });
   child.unref();
-  const ver = await waitCdp(timeoutMs);
+  const waitForCdp = waitCdp || makeCdp(binding).waitCdp;
+  const ver = await waitForCdp(timeoutMs);
   return ver ? { ok: true, browser: ver.Browser } : { ok: false, reason: 'cdp-timeout' };
 }
 
@@ -150,6 +151,33 @@ async function closeBrowserCleanly(browser) {
     const s = await browser.newBrowserCDPSession();
     await s.send('Browser.close').catch(() => {});
   } catch { /* ignore */ }
+}
+
+// ---------- 拦路弹窗 ----------
+// spec.dismiss: ['selector', ...]
+//
+// 为什么要有这个：这类站点开屏几乎都会弹「下载客户端 / 升级 / 领券」框，而 Radix 一类
+// 对话框的遮罩（div[class*="dialogMask"]）会**拦截指针事件**——后续所有 click 都超时，
+// 报错还长得像"选择器写错了"（豆包 2026-10-26 实测：`subtree intercepts pointer events`，
+// 等到 30s 超时）。Escape 对它无效，必须点真正的关闭按钮。
+//
+// 纪律：只点 spec 显式声明的选择器，不做"看到 dialog 就点掉"的通配——
+// 登录框/确认框也是 dialog，误关会把流程带偏。
+async function dismissOverlays(page, spec) {
+  const hit = [];
+  for (const sel of spec.dismiss || []) {
+    const loc = page.locator(sel);
+    const n = await loc.count().catch(() => 0);
+    let clicked = false;
+    for (let i = 0; i < n; i++) {
+      const el = loc.nth(i);
+      if (!(await el.isVisible().catch(() => false))) continue;
+      await el.click({ timeout: 3000 }).catch(() => {});
+      clicked = true;
+    }
+    if (clicked) { hit.push(sel); await sleep(600); }
+  }
+  return hit;
 }
 
 // ---------- 页面 ----------
@@ -313,6 +341,21 @@ async function newChat(page, spec) {
   //   注意 via 会写进信封：若某渠道的 assistant 选择器配错了（永远 count=0），
   //   你会看到它一直走 already-fresh，这就是线索。
   if (before.count === 0) return { ok: true, via: 'already-fresh', url: before.url, before, after: before };
+  // ★ 优先用稳定锚点（spec.newChat.sel）。文字匹配在带快捷键后缀的侧栏项上不成立：
+  //   豆包（2026-10-26 实测）的侧栏项 innerText 是「新对话 Ctrl Shift K」，
+  //   getByText('新对话', {exact:true}) 命不中，点空气比点错更糟。
+  const settle = spec.newChat?.settleMs || 2200;
+  if (spec.newChat?.sel) {
+    const loc = page.locator(spec.newChat.sel).first();
+    if (await loc.count().catch(() => 0)) {
+      await loc.click({ timeout: 6000 }).catch(() => {});
+      await sleep(settle);
+      const now = { url: page.url(), ...(await snapshot(page, spec)) };
+      if (now.url !== before.url || now.count < before.count) {
+        return { ok: true, via: `sel:${spec.newChat.sel}`, url: now.url, before, after: now };
+      }
+    }
+  }
   for (const t of texts) {
     const loc = page.getByText(t, { exact: true });
     const n = await loc.count().catch(() => 0);
@@ -526,7 +569,7 @@ export function runChannel(spec) {
 
   async function ensureBrowser() {
     if (await pingOnce()) return { launched: false };
-    const r = await launch(binding, spec);
+    const r = await launch(binding, spec, { waitCdp });
     if (!r.ok) emit(r.reason === 'browser-missing' ? 'BROWSER_MISSING' : 'CDP_DOWN', {
       ...r,
       hint: '浏览器没起来。两条路：(a) 用户双击启动器；(b) 用后台任务把启动命令包住（见 channel-kit 注释）。',
@@ -560,7 +603,7 @@ export function runChannel(spec) {
 
     async launch(args) {
       if (await pingOnce()) return emit('LAUNCHED', { reused: true, cdp_url: cdpUrl });
-      const r = await launch(binding, spec, { timeoutMs: Number(args.timeout || 40000) });
+      const r = await launch(binding, spec, { timeoutMs: Number(args.timeout || 40000), waitCdp });
       if (!r.ok) return emit(r.reason === 'browser-missing' ? 'BROWSER_MISSING' : 'CDP_DOWN', r);
       emit('LAUNCHED', { reused: false, browser: r.browser, binding });
     },
@@ -569,6 +612,7 @@ export function runChannel(spec) {
       await ensureBrowser();
       const { browser, page } = await withPage();
       if (!page) { await browser.close().catch(() => {}); return emit('NO_COMPOSER'); }
+      await dismissOverlays(page, spec);
       if (spec.modes.every((m) => args[m.key] === undefined) && !args.set) {
         const m = await readModes(page, spec);
         await browser.close().catch(() => {});
@@ -583,11 +627,12 @@ export function runChannel(spec) {
       await ensureBrowser();
       const { browser, page } = await withPage();
       if (!page) { await browser.close().catch(() => {}); return emit('NO_COMPOSER'); }
+      const dismissed = await dismissOverlays(page, spec);
       const r = await newChat(page, spec);
       const cid = await conversationId(page, spec);
       await browser.close().catch(() => {});
       if (!r.ok) return emit('SEND_FAILED', { reason: 'new-chat-not-effective', ...r });
-      emit('NEW_CHAT', { conversation_id: cid, ...r });
+      emit('NEW_CHAT', { conversation_id: cid, dismissed, ...r });
     },
 
     async send(args) {
@@ -598,15 +643,19 @@ export function runChannel(spec) {
       if (!page) { await browser.close().catch(() => {}); return emit('NO_COMPOSER'); }
       const ls = await loginState(page, spec);
       if (ls.loggedIn === false && spec.requireLogin !== false) { await browser.close().catch(() => {}); return emit('NOT_LOGGED_IN', ls); }
+      let dismissed = await dismissOverlays(page, spec);
       const nc = wantNewChat(args) ? await newChat(page, spec) : null;
       const md = await applyModes(page, spec, modesFromArgs(args, spec));
+      // 二次清场：推广弹层常在首屏数据回来**之后**才冒出来，而它一出现就会拦住输入框点击。
+      // 只在开头清一次是不够的（豆包的下载弹窗就是异步挂载的）。
+      dismissed = dismissed.concat(await dismissOverlays(page, spec));
       const base = await snapshot(page, spec);
       const s = await sendText(page, spec, text, { baseline: base });
       const cid = await conversationId(page, spec);
       await browser.close().catch(() => {});
       if (!s.sent) return emit('SEND_FAILED', { ...s, modes: md.after });
       writeMeta(spec, { conversation_id: cid, url: page.url(), lastPrompt: text, baseline: base });
-      emit('SENT', { conversation_id: cid, url: page.url(), submitted: true, modes: md.after, modeLog: md.log, baseline: base, newChat: nc });
+      emit('SENT', { conversation_id: cid, url: page.url(), submitted: true, modes: md.after, modeLog: md.log, baseline: base, newChat: nc, dismissed });
     },
 
     async wait(args) {
@@ -648,8 +697,12 @@ export function runChannel(spec) {
       if (!page) { await browser.close().catch(() => {}); return emit('NO_COMPOSER'); }
       const ls = await loginState(page, spec);
       if (ls.loggedIn === false && spec.requireLogin !== false) { await browser.close().catch(() => {}); return emit('NOT_LOGGED_IN', ls); }
+      let dismissed = await dismissOverlays(page, spec);
       const nc = wantNewChat(args) ? await newChat(page, spec) : null;
       const md = await applyModes(page, spec, modesFromArgs(args, spec));
+      // 二次清场：推广弹层常在首屏数据回来**之后**才冒出来，而它一出现就会拦住输入框点击。
+      // 只在开头清一次是不够的（豆包的下载弹窗就是异步挂载的）。
+      dismissed = dismissed.concat(await dismissOverlays(page, spec));
       const base = await snapshot(page, spec);
       const s = await sendText(page, spec, text, { baseline: base });
       if (!s.sent) { await browser.close().catch(() => {}); return emit('SEND_FAILED', { ...s, modes: md.after }); }
@@ -666,7 +719,7 @@ export function runChannel(spec) {
       if (args.close) await closeBrowserCleanly(browser);
       await browser.close().catch(() => {});
       emit(w.done ? 'OK' : 'TIMEOUT', {
-        conversation_id: cid, url: page.url(), modes: md.after, modeLog: md.log, newChat: nc,
+        conversation_id: cid, url: page.url(), modes: md.after, modeLog: md.log, newChat: nc, dismissed,
         submitted: s.sent, replyVia: r.via, chars: r.text.length, elapsedMs: w.elapsedMs, done: w.done,
         savedMarkdown, text: r.text,
       });

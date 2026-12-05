@@ -691,7 +691,7 @@ async function connectVerified(
 
     browser = await chromium.connectOverCDP(
       cfg.cdpUrl,
-      { timeout: 20000 }
+      { timeout: 90000 }
     );
 
     const page = await preparePage(

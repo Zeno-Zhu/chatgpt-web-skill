@@ -56,6 +56,18 @@
 | `AMBIGUOUS_INSTANCES` | 多个主进程宣称同一端口/目录 | 停止，人工排查 |
 | `LOCK_BUSY` | 另一个生命周期操作在跑 | 等一会儿重试 |
 | `SPAWN_FAILED` / `LAUNCH_TIMEOUT` | 起不来 / 起来但没完成校验 | 先重跑 `ensure` 复查，**不要反复重拉** |
+| `CONNECT_FAILED` | CDP HTTP 可达，但 websocket 握手超时（常见于同一会话开了多个标签） | 关所有页面/重复标签 → 只留一个会话页 → `ensure` → `status`；仍失败以 **15 分钟**为退避参考（不是强制等待），不连续重启 |
+
+### 2.1｜`CONNECT_FAILED` 的固定恢复顺序
+
+1. `curl --noproxy "*" http://127.0.0.1:<port>/json/list` 确认页面；
+2. 关闭重复/空白页：`curl --noproxy "*" http://127.0.0.1:<port>/json/close/<id>`；
+3. `browser-control.mjs ensure` → `chatgpt.mjs status --json`；
+4. 仍 `CONNECT_FAILED` → 以 **15 分钟**为退避参考，再 `ensure` / `status`；紧急任务可立即切换备用/上报，不必硬等；
+5. 退避后仍失败 → 上报用户。
+
+⛔ 不杀进程、不换 profile、不把 `stop` 放进自动恢复路径。
+⛔ 不要把“重发本轮问题”记成新一轮（轮次口径见 `THINKING.md`「轮次口径」）。
 
 ## 3｜两条实测结论（都是被坑出来的，别推翻）
 

@@ -162,12 +162,13 @@ cookie 又是 app-bound 加密（无法程序化迁移）。所以：
 
 | 步 | 内容 | 状态 |
 |---|---|---|
-| 1 | config v2 + v1 兼容（顶层扁平键保留） | ✅ 现为 **v3**，新增 `targets.hunyuan` / `targets.qianwen` |
+| 1 | config v2 + v1 兼容（顶层扁平键保留） | ✅ 现为 **v4**，新增 `targets.doubao`（v3 时新增 `targets.hunyuan` / `targets.qianwen`） |
 | 2 | 信封 / 绑定 / CDP 抽成共用层 | ✅ 落在 `scripts/channel-kit.mjs`（不再是 `envelope.mjs`，范围更大） |
 | 3 | DeepSeek 渠道端到端 | ✅ 2026-10-06 打通 |
 | 4 | 千问渠道端到端 | ✅ 2026-10-07 打通（≈5s，多轮验证过） |
 | 5 | 混元渠道端到端 | ✅ 2026-10-07 打通（默认 High；档位只能在落地页设，见 §11.5） |
-| 6 | 圆桌编排（多渠道交叉质询） | ⛔ 标准已定（§5），**可执行编排尚未落地** |
+| 6 | 豆包渠道端到端 | ✅ 2026-10-26 打通（访客可用，`requireLogin:false`）；单轮 7.1s / 续聊 6.1s；开屏推广弹窗由 `spec.dismiss` 关掉，见 `references/DOUBAO.md` |
+| 7 | 圆桌编排（多渠道交叉质询） | ⛔ 标准已定（§5），**可执行编排尚未落地** |
 
 > 与最初设想的差异：原计划"抽 `envelope.mjs`、用 `--target` 选渠道"，
 > 实际落成**"每渠道一个薄壳脚本 + 一份 spec"**。理由见 §7：`--target` 方式会让

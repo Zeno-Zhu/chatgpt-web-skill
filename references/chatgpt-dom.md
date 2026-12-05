@@ -272,3 +272,13 @@ el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true,
   注意 renderer 子进程的 cmdline 里**也带** `--user-data-dir`，要优先取主进程（无 `--type=` 的那个）。
 - Chrome 136+ **禁止默认 user-data-dir** 开远程调试端口（默认目录 = `%LOCALAPPDATA%\Google\Chrome\User Data` /
   `~/Library/Application Support/Google/Chrome` / `~/.config/google-chrome`）。绑它连不上 CDP。
+
+- **消息块属性移除**：页面不再输出 `data-message-author-role` 与 `data-testid`，消息容器只剩 class。
+  实测用户块为 `div.text-size-chat.whitespace-pre-wrap`；助手正文容器为 `div.my-4.first\:mt-0.last\:mb-0`
+  （工具类，页面内 `class*="MarkdownRoot-"` 与 `class*="markdown"` 命中数均为 0）。
+  现行取法（`scripts/lib.mjs` 的 PROBE）按三级兜底：旧属性 → `div[class*="first:mt-0"]` 且不含用户块
+  → main 下最长且不含用户块的正文块。
+  症状：`send` 返回 success、`wait` 一路等到超时并报 `no_response_started`、`read` 为空，
+  但页面上回答已完整显示。根因是 assistantCount 永不增长，latch 不成立。
+- **悬浮聊天窗口**：页面可能处于「恢复浮动聊天」状态，主输入框被悬浮面板接管，提交后无消息入列。
+  处置：先点 `button[aria-label="最小化聊天窗口"]`，再 `new` 重开会话。
