@@ -44,7 +44,7 @@ node <skill>/scripts/chatgpt.mjs windows        # 人读版
 node <skill>/scripts/chatgpt.mjs windows --json # 机读版
 ```
 
-输出（2026-10-23 实测样例）：
+输出（实测样例）：
 
 ```
 共 2 个窗口 / 2 个页面
@@ -75,7 +75,7 @@ node <skill>/scripts/chatgpt.mjs windows --json # 机读版
 ⛔ 见到 `sharedConversation: true` 不要继续并行发消息。处置顺序：
 ① 关掉多余的那个窗口（或让它 `new` 一个独立会话）→ ② 再 `windows` 复查 → ③ 才继续。
 
-## 2｜实测记录（2026-10-23 20:03–20:07 · Windows · Chrome 9444 · Google2）
+## 2｜实测基线（Windows · Chrome 9444 · Google2）
 
 在**全局锁正被占用**的最坏条件下做的验证，不是空跑：
 

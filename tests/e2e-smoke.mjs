@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const CLI = path.join(HERE, 'chatgpt.mjs');
+const CLI = path.join(HERE, '..', 'scripts', 'chatgpt.mjs');
 
 function parseArgs(argv) {
   const o = { files: [], _: [] };

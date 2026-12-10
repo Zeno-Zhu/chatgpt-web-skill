@@ -1,6 +1,6 @@
 # 混元渠道（Hy AI Studio，aistudio.tencent.com）
 
-> 状态：**契约已定稿**（2026-10-07 实测，Edge 154）。端到端跑通、登录态落盘重开验证通过。
+> 状态：**契约已定稿**（Edge 154 实测）。端到端跑通、登录态落盘重开验证通过。
 > 入口：`node scripts/hunyuan.mjs <cmd>`　｜　实例：端口 **9446**，目录 `C:\EdgeProfiles\Hunyuan`
 > 目标：**默认打开 High**（提供更充分的思考与推理）——用户明确要求。
 
@@ -71,7 +71,7 @@ node scripts/hunyuan.mjs status     # 看 loggedIn / hyUserName / modes
 - `--no-new`（续聊）时档位**不可控**，信封里 `modes.thinking` 可能是 `null`。
   **别把 `null` 当"已开 High"**。
 - 触发器不存在时，引擎会**立刻**回 `err: 'trigger-absent'` 并给一句 hint，
-  不会白等 8s 点击超时（2026-10-07 加的通用护栏）。
+  不会白等 8s 点击超时（引擎通用护栏）。
 
 ### 3.2｜High 有很长的"静默思考期"
 

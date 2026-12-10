@@ -90,7 +90,7 @@ scripts/
 | 网址 | `chatgpt.com` | `chat.deepseek.com` |
 | 本机浏览器 | Chrome（专用 profile `Google2`） | **Edge**（用户日常登录在 `User Data/Profile5`） |
 | 建议绑定 | 沿用现绑定，端口 9444 | 专用 `C:\EdgeProfiles\DeepSeek`，端口 **9445** |
-| CDP 可行性 | 已验证 | **已验证**：`Edg/154` + 9445 可连（2026-10-06） |
+| CDP 可行性 | 已验证 | **已验证**：`Edg/154` + 9445 可连 |
 | 输入框/发送 | `div.ProseMirror[role=textbox]` + `button[aria-label="Send"]` | 待实测锚点 |
 | 新对话 | `new` 走 `chatgpt.com/` | 点「开启新对话」（文字匹配） |
 | 开关 | 模型选择器 | **深度思考 / 智能搜索 两个开关，默认期望「开」** |
@@ -158,7 +158,7 @@ cookie 又是 app-bound 加密（无法程序化迁移）。所以：
 - 每次调用带 `--request-id`（幂等），产物落任务目录，长期状态写 state file
   （`objective` / `locked_decisions` / `open_questions` / `next_action`），**不要把聊天记录当状态库**。
 
-## 6｜落地进度（2026-10-07 更新）
+## 6｜落地状态
 
 | 步 | 内容 | 状态 |
 |---|---|---|

@@ -1,6 +1,6 @@
 # 豆包渠道（doubao.com）契约
 
-> 状态：**端到端验证通过**（2026-10-26）。
+> 状态：**端到端验证通过**。
 > 实例：Edge 156 · 端口 **9448** · `C:\EdgeProfiles\Doubao` · 启动器 `C:\EdgeProfiles\start-edge-doubao.cmd`。
 > 脚本：`scripts/doubao.mjs`（薄壳，通用逻辑在 `channel-kit.mjs`）。
 > 实测基线：`ask` 单轮 **7.1s / 94 字**、`--no-new` 续聊 **6.1s**（上下文确实带上）、`read` 取回正确、`new` 归零。
@@ -141,7 +141,7 @@ t≈9.8s  正文 len=138
 | 开屏下载弹窗 | 点输入框 30s 超时，报 `subtree intercepts pointer events` | spec 里配 `dismiss`；Escape 无效 |
 | 拿发送键当"生成中" | 提交后 1.5s 它还在（disabled 样式），4s 才消失 | 别用；`busy.sel` 留空 |
 | 一级取正文 | 会混进「复制/分享/重新生成」与「今天 15:12」 | 必须两级 + `textSel` |
-| 文字点「新对话」 | 侧栏项 innerText 是「新对话 Ctrl Shift K」，精确匹配命不中 | 用 `newChat.sel`（引擎 2026-10-26 起支持） |
+| 文字点「新对话」 | 侧栏项 innerText 是「新对话 Ctrl Shift K」，精确匹配命不中 | 用 `newChat.sel`（引擎已原生支持） |
 | 拿 `?from_login=1` 判未登录 | 登录成功后 URL 仍带着它 | 判据看 localStorage + to_login_button |
 | 要求必须登录 | 访客明明能对话，`ask` 却直接 `NOT_LOGGED_IN` | `requireLogin: false` |
 | 把「算力紧张」当渠道故障 | 信封 `ok:true`、正文却是额度通知 | 见 §5.2，用 `workspace` / `title` 分辨 |

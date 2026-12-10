@@ -58,9 +58,19 @@ description: 用确定性命令操控网页版 ChatGPT（复用已登录会话�
 - 先识别目标项目目录，并**在目标项目中新建任务文件夹**（如 `<目标项目>/chatgpt-consult-20260920/`）。
 - 提问上下文、GPT 回答、截图、生成图片、日志一律写入该任务文件夹。
 - 需要落盘时设 `CHATGPT_OUT_DIR=<任务目录>`，或先用 `read` 取回文本再自行写入。
-- **任务产物绝不写入 Skill 目录**：`scripts/` 只放可复用能力，不承载任何运行数据。
+- **任务产物绝不写入 Skill 目录**：`scripts/` 只放转正后的可复用能力，单元/回归与冒烟测试统一放在 `tests/`，绝不承载任何运行数据。
 - 所有脚本必须接收**显式输出路径**，任何情况下都不能默认写入 Skill 目录。
 - 无法判断目标目录时先问用户。
+
+## 自适应智能体工作原则
+
+以用户真实业务目标和最终决策质量为导向，在确定性操作边界内灵活选择研究、追问与交叉验证策略。
+
+- **固定接口、开放思考**：浏览器连接、profile 校验、可见元素选择器、基线等待、幂等发送与协议信封保持确定性；提问方式、多轮追问深度与渠道组合按问题复杂度自主决定。
+- **目标洞察与按需委托**：先用路由 Gate 判断本地解决还是委托外部模型；能本地验证的低成本问题不盲目外呼，确实存在判断缺口或能力委托时直达目标上下文。
+- **能力复用与接线闭环**：优先复用已有 CLI、项目空间共享来源与多渠道 spec 引擎；新增或升级脚本时同步更新工具索引、调用方锚点与回归测试。
+- **证据驱动与诚实降级**：以真实回读、状态码与产物校验为准；模型、推理档位或页面元素不可用时如实报告可见选项，绝不静默降级或伪造完成。
+- **最小影响与授权边界**：严格遵守权限分级（A0/A1/A2），保护用户日常浏览器窗口与既有会话，不越权关闭页面、清理草稿或覆盖机器级绑定。
 
 ## 1｜Task Contract
 
@@ -105,13 +115,13 @@ Connect → Context → Compose → Send → Wait(Gate) → Read(Gate) → Commi
 |---|---|---|
 | Init（每台机器一次） | `init [--browser X --user-data-dir Y]` / `config` | ✅ 只读；`init` 不带参数只探测，带参数才写且已有绑定需 `--force` |
 | Connect | `ensure`（= `launch`） | ✅ 已在运行则复用（**并核验 profile 归属**）；不匹配则拒止 |
-| Preflight | `status` / `doctor` | ✅ 只读 |
+| Preflight | `state` / `status` / `doctor` | ✅ 只读；`state` 读 `~/.chatgpt-web/STATE.json` 与绑定摘要 |
 | Context | `goto <url>` / `project <名>` | ✅ 只读定位 |
-| Context | `new` | ❌ 每次都开新会话 |
+| Context | `new [--temporary]` | ❌ 每次都开新会话（`--temporary` 开临时会话，不写入侧栏历史） |
 | Compose | `send --text-file ... [--file ...]` | ❌ **重跑 = 再发一条消息** |
 | Wait | `wait [--timeout 秒]` | ✅ 只观察（会消费基线） |
 | Read | `read [--md] [--save]` | ✅ 只读；`--save` 会再落一份文件 |
-| Inspect | `tabs` / `windows` / `model [名]` | ✅ 只读；`windows` 按窗口汇总 slot 归属与默认落点，**多窗口时先跑它**（不加锁，busy 也能跑）；`model` 带参会切换 |
+| Inspect | `tabs` / `windows` / `model [名] [--effort 档位]` | ✅ 只读；`windows` 按窗口汇总 slot 归属与默认落点，**多窗口时先跑它**（不加锁，busy 也能跑）；`model` 带名或 `--effort` 会切换模型/推理档位 |
 | Image | `image start` | ❌ **重跑 = 再开一个会话再生一张**（要防重就用 `--request-id` 之外的 jobId 记账；先 `image list` 看清在途） |
 | Image | `image list` / `wait` / `download` | ✅ 只读；`download` 会再落一份文件 |
 | Route | `route --impact N --uncertainty N --gap N` | ✅ 纯计算，决定该不该调用 |
@@ -181,7 +191,7 @@ node <skill>/scripts/chatgpt.mjs ensure --json
 node <skill>/scripts/chatgpt.mjs doctor --json     # 复查
 ```
 
-> ★ 2026-10-16 起所有命令都走**统一生命周期入口**（`ensureBrowser()`）：
+> ★ 所有命令统一走**生命周期入口**（`ensureBrowser()`）：
 > 检测 → 校验归属 → 复用或按需启动 → 连接。`send` / `wait` / `read` / `image *` / `tabs`
 > **内部已自动调用**，日常不需要手跑 `ensure`。
 > 判据、状态码、固定指令表、以及"为什么不能自己拼 netstat/curl/sleep"，
@@ -335,7 +345,7 @@ node <skill>/scripts/chatgpt.mjs image run --text "画一张…"  # 单张：sta
 | `DOWNLOAD_EVENT_TIMEOUT` | repair | native 点击后没等到 download 事件（多半是命中/改版）；用 api/dom 兜底并记录 |
 | 生图 `text_only` | report | 模型没出图只回了文字 → 原文给用户，别假装有图 |
 | `attachment-not-confirmed` | repair | 附件 chip 没确认渲染 → 本次未发送（**不要**当成功）；看 `probe`/`attachInput` |
-| ★ **`submitted:false` 且 `attempts` 全是失败**（`via:button` 报 `skipped: aria-disabled`） | **repair（先刷新，别急着重启）** | 这是**页面态异常**，不是网络/实例问题。**先 `goto "https://chatgpt.com/"` 刷新页面，再 `send`**，实测一次即通（2026-10-12）。⛔ 不要因此重启浏览器、不要反复重拉实例 |
+| ★ **`submitted:false` 且 `attempts` 全是失败**（`via:button` 报 `skipped: aria-disabled`） | **repair（先刷新，别急着重启）** | 这是**页面态异常**，不是网络/实例问题。**先 `goto "https://chatgpt.com/"` 刷新页面，再 `send`**，实测一次即通。⛔ 不要因此重启浏览器、不要反复重拉实例 |
 | `NO_CDP` | repair | 跑 `launch`，失败则报告 |
 | `CHROME_NOT_FOUND` | repair | 绑定的浏览器路径不存在或本机没有浏览器 → `init --browser <绝对路径>` |
 | `SPAWN_FAILED` / `CDP_TIMEOUT` | repair | 浏览器没起来 / 起来了但没开调试端口；先手工执行 hint 里的命令看报错 |
@@ -387,8 +397,8 @@ node <skill>/scripts/chatgpt.mjs image run --text "画一张…"  # 单张：sta
 ## 6｜复盘与迭代
 
 1. 在任务目录保存：请求、关键输入与输出、验证结果、用户修正、成功或失败原因。**不要**默认收集整段原始会话。
-2. 一次只改一个目标文件。同类证据积累足够后，新建 evolution 任务目录，先跑 `dry-run` 无改动预检，再产出候选与对照验证；用户明确要求优化本 Skill 时，候选通过内部差异检查与对照验证后直接采用，保留原版备份和验收证据，无需再次审阅确认；定时自动采用需用户明确要求。
-3. 只把**重复出现且已定位**的问题变成规则；重复的人工动作才脚本化。
+2. 一次只改一个目标文件。同类证据积累足够后，新建 evolution 任务目录，先跑 `dry-run` 无改动预检，候选先暂存，完成内部差异审阅、回归与留出验证后再采用（stage → review → adopt）；用户明确要求优化本 Skill 时，通过审阅与验证后直接采用并保留原版备份和验收证据；定时自动采用需用户明确要求。
+3. 只把**重复出现且已定位**的问题变成规则；重复的人工动作才脚本化，转正后移入 `scripts/` 并同步工具索引，回归样本留在 `tests/`。
 4. 进化必须能 Add / Modify / **Remove**。用户契约、权限边界与平台硬限制属 Protected Rules，不因近期样本无退步而删除。
 5. 质量候选需在 key 指标上无不可接受退步，并保留 **held-out / 留出集** 门禁防止过拟合。
 6. 没有可检查的质量信号时，保持休眠，先定义未来能收集的证据。**不要伪造分数，不要自建自动自改循环。**
@@ -415,7 +425,7 @@ node <skill>/scripts/chatgpt.mjs image run --text "画一张…"  # 单张：sta
 - 不要并发在同一会话里发多条消息（会串线）；并发请用不同会话。
 - 不要用固定 `sleep` 代替 `wait` 的完成判定。
 - 不要为了"看起来完成"而截断或改写 GPT 的回答。
-## 9｜本机环境适配（2026-09-22 实测，非上游内容）
+## 9｜本机环境适配（受限沙箱与常驻规则）
 
 > ⚠️ 本节是在受限沙箱环境（GUI 子进程会被回收）里实测得到的适配经验。
 > **回流状态**：已回流 `main` —— PR #1（`feat/sandbox-hardening`）因分支落后被关闭，
@@ -425,7 +435,6 @@ node <skill>/scripts/chatgpt.mjs image run --text "画一张…"  # 单张：sta
 
 实测：由 Bash / PowerShell / node 工具调用 `spawn` 拉起的浏览器，**在本次工具调用结束时被回收**。
 `detached: true + unref()` **不够**。下一次工具调用里 `netstat` 只剩 `TIME_WAIT`、进程计数为 0。
-（2026-10-07 复核：结论不变。）
 
 ★ **判定口诀：进程挂在谁下面，决定它能不能活。** 沙箱回收的是"这次调用自己的进程树"。
 
@@ -444,7 +453,7 @@ disown; sleep 5400
 ⇒ 浏览器**跨调用存活**。这样就不需要任何"脱离沙箱"的技巧，也就不会撞安全策略。
 代价：实例的生命周期 = 那个后台任务的时长；要长期保活就把 `sleep` 放大，或到期后重跑一次。
 
-★ **反向也要记住：任务一到期，它顶的浏览器立刻掉**（2026-10-08 实测）。
+★ **反向也要记住：任务一到期，它顶的浏览器立刻掉**。
 `sleep 5400` 到点、任务转 completed 的那一刻，它顶的 9447 **立刻不通**；
 同一时刻，用户自开的 9445、被另一个任务顶着的 9446 都还活着。
 ⇒ 完整因果链是 **"谁顶的"决定"谁死"**。
@@ -459,7 +468,7 @@ disown; sleep 5400
   ⇒ 规律是"有过一次干净退出"比"每次都干净退出"更关键。
   （千问那种**会话级**档位会在新会话回落成站方默认，属正常，`ask` 每次都会重设。）
 
-**附：`execFile('explorer.exe', [cmd])` 这条路 2026-10-07 起已失效。**
+**附：`execFile('explorer.exe', [cmd])` 通道在受限沙箱下不可靠。**
 现象很骗人——**返回码 0、无任何报错，但什么也没发生**（连 `_probe.cmd` 都写不出文件，
 `explorer.exe some.txt` 也拉不起 notepad：前后进程数都是 1）。
 所以不要再依赖它；也不用再试别的"脱离"通道——见下。
@@ -467,7 +476,7 @@ disown; sleep 5400
 ⛔ **不要试这些**（都试过，都是死路）：
 - `schtasks` / 计划任务：`schtasks.exe` 本体被程序黑名单封杀。
   ⚠️ **但 PowerShell 的 `Register-ScheduledTask` / `Start-ScheduledTask` 可用**
-  （2026-10-15 已用它注册了 `ChatGPT-CDP-9444`，2026-10-16 复核仍在且与绑定匹配）
+  （已用它注册 `ChatGPT-CDP-9444`，运行前按四项绑定参数核对）
   —— 这是**本机采用的**跨命令保活通道，见 §9.8。
 - WMI 建进程（`Invoke-CimMethod Win32_Process Create`）：2026-10-16 实测**能成功创建**且实例跨命令存活
   （与当天之前的"被拦"记录矛盾）。**但不采用** —— 旧记录判定它"属于绕过安全控制，不该做"，
@@ -484,15 +493,14 @@ disown; sleep 5400
 - **用户自己在资源管理器双击**启动器依然有效（进程挂在资源管理器下，与沙箱无关），
   这是最稳的兜底，但需要用户动手一次。
 
-★ **两条路要分清（2026-10-08 补）**：
+★ **两条路要分清**：
 
 | 需求 | 走哪条 | 为什么 |
 |---|---|---|
 | 只需**当次会话内**连续操作（launch → status → ask → read） | 后台任务顶住 | 一次任务就够，用完即弃，零打扰 |
 | 需要**随时可用**、跨会话、跨天 | **请用户双击 `C:\EdgeProfiles\start-edge-<渠道>.cmd`** | 后台任务**必然到期**（`sleep` 到点就掉），不是常驻方案 |
 
-★ ★★ **恢复既有对话：直接带着会话链接启动浏览器**（2026-10-12 用户指正 ·
-**一条命令，不要两步**）：
+★ **恢复既有对话：直接带着会话链接启动浏览器**（**一条命令，不要两步**）：
 
 ```bash
 "C:/Program Files/Google/Chrome/Application/chrome.exe" \
@@ -509,7 +517,7 @@ disown; sleep 5400
 实证（比推理可靠）：9445 DeepSeek 从昨晚到今早一直活着，因为它是**用户双击开的**；
 而同一时段我用任务顶的 9446/9447 到期即掉。**"用户开的"和"任务顶的"，寿命完全不同。**
 
-### 9.1b｜宿主注入的 `HTTP_PROXY` 会污染 loopback 连接（2026-10-06 实测）
+### 9.1b｜宿主注入的 `HTTP_PROXY` 会污染 loopback 连接
 
 这是与 9.1 成对的坑：**浏览器明明活着，连接却报 502。**
 
@@ -553,10 +561,9 @@ Git Bash 的 `/c/Users/…` 交给 node 会被解析成 `C:\c\Users\…`。实�
 规矩：`--text-file` / `--file` / `CHATGPT_OUT_DIR` 一律用 `C:/…`（`run-sandbox.sh` 已内置自动转换）。
 误建目录清理：先把文件挪走，再逐层 `rmdir`（只删空目录，天然安全），**别用 `rm -rf`**。
 
-### 9.5｜回流状态（2026-09-22 提出，2026-09-27 已闭环）
+### 9.5｜沙箱硬化能力清单
 
-原 PR：https://github.com/Zeno-Zhu/chatgpt-web-skill/pull/1 （`feat/sandbox-hardening` → `main`）。
-PR 分支落后于 main 后被关闭（2026-09-27），**全部内容已改由两次直接提交合入 main**：
+主线已内置以下沙箱与跨平台硬化能力（与上游同步，重装 `install.mjs` 不会丢）：
 
 - `fd2b18f`：3 处"会话不建立"缺陷修复（getPage 时序 / launchChrome 防节流 / `js is not defined`）+ 第 9 节 + `scripts/run-sandbox.sh`
 - 后续提交：PR 分支里 main 缺失的两项也补齐——
@@ -565,7 +572,7 @@ PR 分支落后于 main 后被关闭（2026-09-27），**全部内容已改由�
 
 **本节与 9.1–9.4 已是上游 main 的正式内容**，不再有独立的本地补丁副本。
 
-### 9.6｜PROFILE_IN_USE_NO_CDP 的实测诊断路径（2026-09-25，WorkBuddy 沙箱）
+### 9.6｜PROFILE_IN_USE_NO_CDP 的诊断路径（WorkBuddy 沙箱）
 
 症状：`run-sandbox.sh` 整体被 SIGTERM、零输出、零产物；`launch` 单测返回
 `CDP_TIMEOUT`（进程起来了但 9444 没开）。
@@ -588,7 +595,7 @@ loggedIn 第 1 轮、send/wait/read 全 success）。**skill 更新（选择器�
 EBUSY —— 重跑一次 `npm install`（或换出沙箱执行）即可，装完校验
 `node node_modules/esbuild/bin/esbuild --version`。
 
-### 9.7｜当前绑定与运行前提（2026-09-26 配置）
+### 9.7｜专用 profile 绑定与运行前提
 
 本机绑定已切到 **skill 专用 profile**：
 
@@ -609,12 +616,12 @@ EBUSY —— 重跑一次 `npm install`（或换出沙箱执行）即可，装�
 2. **启动必须带 `--remote-debugging-port=9444`**。`chrome.exe --user-data-dir="C:\ChromeProfiles\Google2"`
    这种不带端口的命令 skill **连不上**（运行中的 Chrome 无法事后开 CDP → `PROFILE_IN_USE_NO_CDP`）。
    一键脚本：`C:\Users\Administrator\.chatgpt-web\start-chrome-google2.cmd`
-3. **沙箱回收已复现（2026-09-26）**：`launch` 返回 `launched: true` / `profileVerified: true`，
+3. **沙箱进程树回收约束**：`launch` 返回 `launched: true` / `profileVerified: true`，
    但**下一次工具调用**里 chrome 进程数 = 0、9444 只剩 `TIME_WAIT`。所以
    **登录这类持久动作必须由用户自己启动 Chrome 完成**；用户启动的实例可常驻，
    之后 `launch` 会检测到 9444 已有实例且 profile 匹配 → 直接复用，不重启。
 
-**本机已对 skill 代码打过补丁（2026-09-26，详见 `~/.chatgpt-web/BINDING.md` 第 8 节）**：
+**核心稳定性修补清单（已内建于源副本，详见 `~/.chatgpt-web/BINDING.md` 第 8 节）**：
 
 | 文件 | 补丁 | 不修的后果 |
 |---|---|---|
@@ -624,7 +631,7 @@ EBUSY —— 重跑一次 `npm install`（或换出沙箱执行）即可，装�
 
 ⚠️ 补丁打在**源副本**（本目录），dsh 侧是从这里同步过去的。
 
-### 9.8｜浏览器生命周期 V2（2026-10-16 落地，取代零散的"拼命令"经验）
+### 9.8｜浏览器生命周期 V2（统一入口与四重校验）
 
 **统一入口**：`scripts/browser-control.mjs` 的 `ensure | status | doctor | stop`；
 业务命令内部已全部接入（`withPage()` + 5 处直接 `connect()` 都改为经 `ensureBrowser()`）。
@@ -885,7 +892,7 @@ node <skill>/scripts/doubao.mjs read [--md ...]     # 取最后一条回复
 - 见 §11.3 与 `references/DEEPSEEK.md` §5：判"流式输出结束"要用**输出容器级**文本，
   且"是否已开始"要和**动作前的快照**比 —— 这两条是同一个思维：**别用页面/全局状态当进度信号**。
 
-### 12.5｜新增渠道 = 写 spec，不要复制脚本（2026-10-07 定）
+### 12.5｜新增渠道 = 写 spec，不要复制脚本
 
 `chatgpt.mjs` / `deepseek.mjs` 各 600 行，其中**与站点无关**的部分占九成。加第三个渠道若复制粘贴，
 就是把 600 行维护成本乘 2。
@@ -942,7 +949,7 @@ Chrome + `C:\ChromeProfiles\Google2`，而 `doctor` 依然报**一切正常** �
 - 判据：`doctor` 的 `binding.source` 必须是 `config:targets.<渠道名>`。
   看到 `config:flat` 就是踩了这个坑。
 
-### 12.10｜"没看到登录按钮"≠"已登录"（2026-10-07 实测）
+### 12.10｜"没看到登录按钮"≠"已登录"
 
 通用兜底写成"页面上没有『登录』按钮 ⇒ 已登录"，在混元上直接**假阳性**：
 
@@ -958,7 +965,7 @@ Chrome + `C:\ChromeProfiles\Google2`，而 `doctor` 依然报**一切正常** �
 并且把判定依据（`via`）一起回传，方便事后对账。
 `via` 出现 `signin-absence` 这类纯兜底来源时，多留一分怀疑。
 
-### 12.11｜控件的"存在性"随视图变化（2026-10-07 实测）
+### 12.11｜控件的"存在性"随视图变化
 
 同一个控件，在这个视图有、在那个视图没有 —— 而且**是"时有时无"**。
 实测（混元档位）：进会话后 `querySelectorAll('.paint-button')` 一次采样是 **0**、
@@ -997,7 +1004,7 @@ t=40s  正文一次性出现         ← 真正的完成信号
 
 ✅ 引擎现在的做法：点触发器**之前**先按一次 `Escape` 归零（顺带也能关掉落地弹窗）。
 
-### 12.14｜「新对话」不要只认文字（2026-10-26 起引擎支持 `newChat.sel`）
+### 12.14｜「新对话」不要只认文字（引擎支持 `newChat.sel`）
 
 侧栏那行往往是**按钮 + 快捷键角标**，`innerText` 是「新对话 Ctrl Shift K」这种拼接串：
 `getByText('新对话', {exact:true})` 命不中，旧实现于是点了空气还报 `ok:false`（豆包实测）。
@@ -1008,7 +1015,7 @@ t=40s  正文一次性出现         ← 真正的完成信号
   （文案带快捷键、带空格、带多语言）。
 - 附带好处：`via` 字段会写明走的是 `sel:...` 还是某个文案，出问题时一眼看出是哪条路生效。
 
-### 12.15｜开屏推广弹窗会「吃掉」所有点击（2026-10-26 起引擎支持 `spec.dismiss`）
+### 12.15｜开屏推广弹窗会「吃掉」所有点击（引擎支持 `spec.dismiss`）
 
 这类站点开屏常弹「下载客户端 / 升级 / 领券」框，而 Radix 一类对话框的遮罩
 （`div[class*="dialogMask"]`）**拦截指针事件**：
@@ -1027,7 +1034,7 @@ locator.click: Timeout 30000ms exceeded
   误关会让流程以"未登录"或"操作未确认"的形式失败，而且更难查。
 - 判据：只在 spec 里写**明确的关闭控件**，一个渠道一份。
 
-## 13｜项目空间（Projects）：已有资料不用重传（2026-10-22 打通）
+## 13｜项目空间（Projects）：已有资料不用重传
 普通 `new` 是"干净的陌生人"；**项目空间**是"已经知道你家底的同事" ——
 项目里挂着 sources（来源文件），**项目内所有会话共享**，所以：
 
@@ -1059,7 +1066,7 @@ node <skill>/scripts/chatgpt.mjs read --md
 `convIds()` 现在两种都解析，`projectId` / `conversationId` 都会返回。
 `sources` 与 `project` 返回的 `projectUrl` / `tabUrl` 用的是**不带 slug** 的规范形（打开同样有效）。
 
-### 13.3｜实测基线（2026-10-22，本机 9444）
+### 13.3｜项目空间实测基线（本机 9444）
 
 | 项 | 实测值 |
 |---|---|
@@ -1075,13 +1082,39 @@ node <skill>/scripts/chatgpt.mjs read --md
 
 1. **侧边栏项目区是异步渲染的**：`goto` 后 2s 还是 0 行、3.5s 才出现。固定 `sleep(2000)` 会误报
    `project-not-found`（旧实现就是这么挂的）。现在的做法是**轮询等行出现**（≤15s）。
-2. **入口按钮换了名字**：旧版 `button[aria-label="打开项目首页"]` 已消失，新版是
-   `button[aria-label="在 <项目名> 中开启新聊天"]`（名字两侧带空格，用"包含"匹配）。
+2. **入口定位优先读属性、兼容中英文**：侧边栏项目行优先读 `[data-app-action-sidebar-project-row][data-app-action-sidebar-project-id]` 直接导航到 `/g/<id>/project`；悬停按钮兼容 `New chat in <项目名>` 与 `在 <项目名> 中开启新聊天`。
 3. **`div[class*="project-source"]` 是假命中**：会匹配到行内子元素（日期/操作区），`count()` = 20
    但每行 `innerText` 为空 → 解析出 0 条。**必须用 `li[class*="project-source"]`**。
    这类"计数正常、内容是空"的失败最容易骗过人，解析后一定要校验条目数。
-4. **「来源」页签是开合按钮**：已在来源页时再点会切回「聊天」。先读 `aria-selected` 再决定点不点（同 12.13）。
+4. **「来源」页签是开合按钮且支持中英文**：匹配 `Sources` / `来源` / `Files` / `文件`；已在来源页时再点会切回「聊天」，先读 `aria-selected` 再决定点不点（同 12.13）。
 5. **项目来源不是附件**：`send` 的 `uploadedCount` 与它无关；别把"项目里有文件"当成"附件已挂上"。
+6. **SPA 隐藏缓存视图与可见性过滤**：新版 ChatGPT 导航后会在 DOM 保留 `0×0` 隐藏缓存视图（含旧会话正文与隐藏表单/文件框）；所有 composer、附件、发送/停止按钮与助手正文计数均按可见性过滤，且带附件发送时先填文本再等 `Send` 按钮就绪。
+
+## 14｜工具索引
+
+所有 `scripts/` 顶层可执行脚本与公共模块按触发方式、实现锚点与接线证据统一登记；内部拆分模块位于 `scripts/chatgpt/`、`scripts/lifecycle/`、`scripts/channel/`（架构地图见 `ARCHITECTURE.md`）。
+
+| 阶段/步骤 | 工具 | 用途 | 输入 | 输出 | 调用时机 / 失败处理 | 触发方式 | 调用方 / 实现锚点 | 接线证据 |
+|---|---|---|---|---|---|---|---|---|
+| 全流程入口 | `scripts/chatgpt.mjs` | ChatGPT 主 CLI（预检、会话、发送、等待、读取、模型/档位、项目、生图、路由） | 子命令与参数（`--json` / `--slot` / `--text-file` / `--file`） | 协议 v1 JSON 或正文；失败退出码非 0 | 各步骤由当前 Agent 执行；失败按 §Step 6 异常路由处置 | 手动 | `SKILL.md:51` | `tests/chatgpt-upgrade.test.mjs:88` |
+| 生命周期控制 | `scripts/browser-control.mjs` | 浏览器实例 `ensure / status / doctor / stop` 独立入口 | 子命令与可选 `--force` | JSON 状态与诊断结果 | 需单独诊断或受控关闭本工具拉起的实例时手动执行 | 手动 | `SKILL.md:640` | `tests/lifecycle.test.mjs:1` |
+| 生命周期引擎 | `scripts/browser-lifecycle.mjs` | 统一复用优先、进程归属校验、计划任务/直接启动与四重校验终止 | 绑定配置与选项 | `{ ok, state, browser, page, pid }` | 所有 ChatGPT 页面命令经适配层自动触发；占用冲突即拒止 | 自动 | `scripts/lifecycle-adapter.mjs:13` | `tests/lifecycle.test.mjs:1` |
+| 生命周期适配 | `scripts/lifecycle-adapter.mjs` | 桥接 `chatgpt.mjs` 命令与 `ensureBrowser()` / slot 页面路由 | 回调 `fn(page)` 与 `{ create }` | 命令执行结果或标准化错误 | `status / new / project / send / wait / read / model` 自动调用 | 自动 | `scripts/chatgpt/commands-session.mjs:12` | `tests/slot-page.test.mjs:1` |
+| 基础连接层 | `scripts/lib.mjs` | 浏览器探测、CDP 连接、profile 核验与公共能力重导出 | 绑定配置与 Playwright page | 连接对象、登录态与等待结果 | `chatgpt.mjs` 及子命令模块自动导入调用 | 自动 | `scripts/chatgpt.mjs:8` | `tests/chatgpt-upgrade.test.mjs:88` |
+| DOM 交互层 | `scripts/compose.mjs` | 可见 composer / 表单定位、文本注入、附件上传、提交与可见助手提取 | Playwright page 与文本/文件路径 | 注入/上传/提交/提取结构化结果 | `lib.mjs` 与对话/生图/模型命令自动导入调用 | 自动 | `scripts/lib.mjs:11` | `tests/chatgpt-upgrade.test.mjs:69` |
+| 进程扫描 | `scripts/procs.mjs` | 跨平台读取 Chromium 进程 PID、启动时间与命令行参数 | 端口或 `userDataDir` | fail-closed 扫描结果与匹配进程 | `lib.mjs` 与 `browser-lifecycle.mjs` 自动调用；不可用时保守拒止 | 自动 | `scripts/lib.mjs:10` | `tests/procs.test.mjs:1` |
+| 机器级绑定 | `scripts/config.mjs` | 解析 `~/.chatgpt-web/config.json` 与环境变量优先级，探测已登录 profile | 配置文件路径与选项 | 生效绑定与来源表 | `lib.mjs` 与 `init / config / doctor` 自动调用 | 自动 | `scripts/lib.mjs:9` | `tests/lifecycle.test.mjs:75` |
+| 窗口 Slot 隔离 | `scripts/slot-page.mjs` | 按 `CHATGPT_OUT_DIR` / `--slot` 为并行聊天固定独立顶层窗口 | browser、slot 名与 scope | 对应窗口 page 或 `SLOT_PAGE_CLOSED` | `chatgpt.mjs` 与 `lib.mjs` 自动调用；窗口关闭需 `slot reset` | 自动 | `scripts/chatgpt.mjs:9` | `tests/slot-page.test.mjs:49` |
+| 生图引擎 | `scripts/images.mjs` | 生图任务账本、会话 JSON API 资产提取与 `api / dom / native` 下载校验 | page、job 与显式输出目录 | 下载文件列表与 `images.json` | `chatgpt.mjs image *` 自动调用；无按钮时返回 `NATIVE_ACTION_UNAVAILABLE` | 自动 | `scripts/chatgpt/commands-image.mjs:13` | `ARCHITECTURE.md:26` |
+| 多渠道引擎 | `scripts/channel-kit.mjs` | DeepSeek 外各并列网页渠道的通用 CDP、弹窗清理、模式切换与等待引擎 | 渠道 spec 对象 | 统一协议 JSON 信封 | `qianwen.mjs` / `hunyuan.mjs` / `doubao.mjs` 自动调用 | 自动 | `scripts/qianwen.mjs:18` | `references/DESIGN-multichannel.md:1` |
+| 多渠道 · DeepSeek | `scripts/deepseek.mjs` | DeepSeek 网页渠道 CLI（深度思考 + 智能搜索） | `doctor / status / launch / ask / read` 等子命令 | 协议 JSON 或 `--md` 落盘 | 多模型交叉验证或指定 DeepSeek 时由 Agent 手动执行 | 手动 | `SKILL.md:767` | `references/DEEPSEEK.md:1` |
+| 多渠道 · DeepSeek 补抓 | `scripts/grab-all.mjs` | 一次性抓取 DeepSeek 当前会话长回复全文到指定文件 | `--out <绝对路径.md> [--port 9445]` | 落盘 Markdown 与块统计 JSON | DeepSeek 长回复被分块截断时由 Agent 手动执行 | 手动 | `scripts/grab-all.mjs:2` | `ARCHITECTURE.md:27` |
+| 多渠道 · 千问 | `scripts/qianwen.mjs` | 千问网页渠道 spec 薄壳（默认思考研究） | `doctor / status / modes / ask / read` 等子命令 | 协议 JSON 或 `--md` 落盘 | 多模型交叉验证或指定千问时由 Agent 手动执行 | 手动 | `SKILL.md:796` | `references/QIANWEN.md:1` |
+| 多渠道 · 混元 | `scripts/hunyuan.mjs` | 混元网页渠道 spec 薄壳（默认 High 档） | `doctor / status / modes / ask / read` 等子命令 | 协议 JSON 或 `--md` 落盘 | 多模型交叉验证或指定混元时由 Agent 手动执行 | 手动 | `SKILL.md:811` | `references/HUNYUAN.md:1` |
+| 多渠道 · 豆包 | `scripts/doubao.mjs` | 豆包网页渠道 spec 薄壳（自动关闭开屏推广弹窗） | `doctor / status / new / ask / read` 等子命令 | 协议 JSON 或 `--md` 落盘 | 多模型交叉验证或指定豆包时由 Agent 手动执行 | 手动 | `SKILL.md:836` | `references/DOUBAO.md:1` |
+| 安装器（Node） | `scripts/install.mjs` | 跨平台安装 Skill 文档与脚本到各宿主目录 | `[--dry-run] [--only <宿主>] [--root <目录>] [--agent <名>]` | 安装摘要（不复制运行数据） | 首次安装或同步多宿主时手动执行 | 手动 | `SKILL.md:414` | `INIT.md:154` |
+| 安装器（Bash） | `scripts/install.sh` | macOS / Linux / Git Bash 宿主安装脚本 | `[--dry-run] [--only <宿主>] [--agent <名>]` | 安装摘要（跟随 `DSH_HOME`） | Unix 环境同步多宿主时手动执行 | 手动 | `SKILL.md:414` | `INIT.md:153` |
+| 沙箱单调用封装 | `scripts/run-sandbox.sh` | 受限沙箱内单次调用跑完 launch → check / ask → read | `--check` 或 `--text-file <路径> [--file ...] --out <目录>` | 问答结果与任务目录产物 | GUI 子进程会被单次调用回收的环境手动执行 | 手动 | `SKILL.md:490` | `SKILL.md:490` |
 
 
 

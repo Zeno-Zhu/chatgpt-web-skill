@@ -177,7 +177,7 @@ v3 的规则：
 
 ---
 
-## 8. 本机实测记录（2026-10-06）
+## 8. 本机实测基线
 
 - 绑定：Edge `Edg/154.0.4258.53`，profile `C:\EdgeProfiles\DeepSeek`（由 `...\Edge\User Data\Default` 干净复制），端口 `9445`。
 - 为什么是 `Default` 而不是 `Profile5`：`Profile5` 只是**访问过** deepseek（cookie 有痕迹），
